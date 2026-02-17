@@ -1,10 +1,11 @@
 from flask import Flask, render_template, jsonify, request
 import requests
 import os
+import time
 from datetime import datetime
 from trend_tracker import (
     collect_data, add_snapshot, analyze_trends, 
-    generate_report, get_telegram_message, load_history, KEYWORDS
+    generate_report, get_telegram_message, load_history
 )
 
 app = Flask(__name__)
@@ -13,7 +14,6 @@ app = Flask(__name__)
 RAPIDAPI_KEY = os.environ.get('TWITTER241_API_KEY', '74c0b63579msh65b66c5a4ea1dcfp16ebb3jsn783ad3b70f36')
 RAPIDAPI_HOST = 'twitter241.p.rapidapi.com'
 
-# Keywords to track
 KEYWORDS = [
     'AI marketing',
     'ChatGPT marketing',
@@ -27,29 +27,6 @@ KEYWORDS = [
     'blockchain marketing'
 ]
 
-def search_twitter(query, count=20):
-    """Search Twitter and return tweet count"""
-    try:
-        url = f"https://{RAPIDAPI_HOST}/search-v3"
-        params = {
-            'query': query,
-            'type': 'Top',
-            'count': count
-        }
-        headers = {
-            'X-RapidAPI-Key': RAPIDAPI_KEY,
-            'X-RapidAPI-Host': RAPIDAPI_HOST
-        }
-        response = requests.get(url, params=params, headers=headers, timeout=10)
-        if response.status_code == 200:
-            tweet_count = response.text.count('"tweet_results"')
-            return tweet_count
-        else:
-            return 0
-    except Exception as e:
-        print(f"Error searching {query}: {e}")
-        return 0
-
 @app.route('/')
 def index():
     """Main dashboard page"""
@@ -58,22 +35,28 @@ def index():
 @app.route('/api/trends')
 def trends_api():
     """API endpoint for current trend data"""
-    data = collect_data()
-    return jsonify({
-        'timestamp': datetime.now().isoformat(),
-        'data': data
-    })
+    try:
+        data = collect_data()
+        return jsonify({
+            'timestamp': datetime.now().isoformat(),
+            'data': data
+        })
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)})
 
 @app.route('/api/refresh')
 def refresh():
     """Manual refresh endpoint - collects new data and updates history"""
-    data = collect_data()
-    add_snapshot(data)
-    return jsonify({
-        'status': 'success',
-        'timestamp': datetime.now().isoformat(),
-        'data': data
-    })
+    try:
+        data = collect_data()
+        add_snapshot(data)
+        return jsonify({
+            'status': 'success',
+            'timestamp': datetime.now().isoformat(),
+            'data': data
+        })
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)})
 
 @app.route('/api/analyze')
 def analyze():
@@ -99,42 +82,14 @@ def report():
         'report': get_telegram_message()
     })
 
-@app.route('/api/detailed')
-def detailed():
-    """Collect detailed tweet data for sentiment analysis"""
-    keywords = request.args.get('keywords', '').split(',') if request.args.get('keywords') else None
-    if keywords == ['']:
-        keywords = None
-    
-    # Collect data (this takes time)
-    print("📡 Collecting detailed tweet data...")
-    detailed_data = collect_detailed_data(keywords)
-    
-    # Analyze sentiment
-    analysis = analyze_sentiment(detailed_data)
-    
-    return jsonify({
-        'status': 'success',
-        'data': detailed_data,
-        'analysis': analysis
-    })
-
-@app.route('/api/collect', methods=['POST'])
-def collect():
-    """Force collect fresh data (bypasses cache)"""
-    # Add random delay to force fresh API calls
-    time.sleep(random.uniform(5, 10))
-    data = collect_data()
-    add_snapshot(data)
-    return jsonify({
-        'status': 'success',
-        'timestamp': datetime.now().isoformat(),
-        'data': data
-    })
+@app.route('/api/keywords')
+def keywords():
+    """Get list of tracked keywords"""
+    return jsonify({'keywords': KEYWORDS})
 
 @app.route('/api/alert', methods=['POST'])
 def send_alert():
-    """Send Telegram alert (call this from cron)"""
+    """Send Telegram alert"""
     message = get_telegram_message()
     telegram_token = os.environ.get('TELEGRAM_BOT_TOKEN')
     chat_id = os.environ.get('TELEGRAM_CHAT_ID')
