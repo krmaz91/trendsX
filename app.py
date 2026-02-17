@@ -99,6 +99,39 @@ def report():
         'report': get_telegram_message()
     })
 
+@app.route('/api/detailed')
+def detailed():
+    """Collect detailed tweet data for sentiment analysis"""
+    keywords = request.args.get('keywords', '').split(',') if request.args.get('keywords') else None
+    if keywords == ['']:
+        keywords = None
+    
+    # Collect data (this takes time)
+    print("📡 Collecting detailed tweet data...")
+    detailed_data = collect_detailed_data(keywords)
+    
+    # Analyze sentiment
+    analysis = analyze_sentiment(detailed_data)
+    
+    return jsonify({
+        'status': 'success',
+        'data': detailed_data,
+        'analysis': analysis
+    })
+
+@app.route('/api/collect', methods=['POST'])
+def collect():
+    """Force collect fresh data (bypasses cache)"""
+    # Add random delay to force fresh API calls
+    time.sleep(random.uniform(5, 10))
+    data = collect_data()
+    add_snapshot(data)
+    return jsonify({
+        'status': 'success',
+        'timestamp': datetime.now().isoformat(),
+        'data': data
+    })
+
 @app.route('/api/alert', methods=['POST'])
 def send_alert():
     """Send Telegram alert (call this from cron)"""

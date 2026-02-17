@@ -26,11 +26,47 @@ KEYWORDS = [
 DATA_FILE = 'data/trends_history.json'
 HISTORY_FILE = 'data/trends_history_48h.json'
 
+import requests
+import json
+import os
+import time
+import random
+from datetime import datetime, timedelta
+from collections import OrderedDict
+
+# Twitter API Configuration
+RAPIDAPI_KEY = os.environ.get('TWITTER241_API_KEY', '74c0b63579msh65b66c5a4ea1dcfp16ebb3jsn783ad3b70f36')
+RAPIDAPI_HOST = 'twitter241.p.rapidapi.com'
+
+# Keywords to track
+KEYWORDS = [
+    'AI marketing',
+    'ChatGPT marketing',
+    'Claude AI',
+    'marketing automation',
+    'AI tools',
+    'AI content',
+    'DeFi marketing',
+    'crypto marketing',
+    'Web3 marketing',
+    'blockchain marketing'
+]
+
+# Data storage
+DATA_FILE = 'data/trends_history.json'
+HISTORY_FILE = 'data/trends_history_48h.json'
+
 def search_twitter(query, count=10):
-    """Search Twitter and return tweet count"""
+    """Search Twitter with cache-busting and delays"""
     try:
         url = f"https://{RAPIDAPI_HOST}/search-v3"
-        params = {'query': query, 'type': 'Top', 'count': count}
+        # Use "Latest" for real-time data, add random param to bypass cache
+        params = {
+            'query': query,
+            'type': 'Latest',  # Changed from "Top" to "Latest"
+            'count': count,
+            'cursor': str(random.randint(1000000, 9999999))  # Cache busting
+        }
         headers = {
             'X-RapidAPI-Key': RAPIDAPI_KEY,
             'X-RapidAPI-Host': RAPIDAPI_HOST
@@ -43,12 +79,132 @@ def search_twitter(query, count=10):
         print(f"Error searching {query}: {e}")
         return 0
 
+def search_twitter_detailed(query, count=5):
+    """Search Twitter and return detailed tweet data"""
+    try:
+        url = f"https://{RAPIDAPI_HOST}/search-v3"
+        params = {
+            'query': query,
+            'type': 'Latest',
+            'count': count,
+            'cursor': str(random.randint(1000000, 9999999))
+        }
+        headers = {
+            'X-RapidAPI-Key': RAPIDAPI_KEY,
+            'X-RapidAPI-Host': RAPIDAPI_HOST
+        }
+        response = requests.get(url, params=params, headers=headers, timeout=15)
+        if response.status_code == 200:
+            return response.json()
+        return None
+    except Exception as e:
+        print(f"Error searching {query}: {e}")
+        return None
+
+def collect_detailed_data(keywords=None):
+    """Collect detailed tweet data for analysis"""
+    if keywords is None:
+        keywords = KEYWORDS
+    
+    detailed_data = {
+        'timestamp': datetime.now().isoformat(),
+        'tweets': [],
+        'keywords_found': []
+    }
+    
+    for i, keyword in enumerate(keywords):
+        print(f"   Collecting: {keyword}")
+        data = search_twitter_detailed(keyword, 5)
+        if data:
+            detailed_data['keywords_found'].append(keyword)
+            # Parse tweets from response
+            entries = data.get('timeline', {}).get('instructions', [{}])[0].get('entries', [])
+            for entry in entries[:5]:
+                tweet_info = {}
+                content = entry.get('content', {})
+                tweet_data = content.get('tweet_results', {}).get('result', {})
+                details = tweet_data.get('details', {})
+                core = tweet_data.get('core', {}).get('user_results', {}).get('result', {})
+                
+                tweet_info['keyword'] = keyword
+                tweet_info['text'] = details.get('full_text', '')[:280]
+                tweet_info['created_at'] = details.get('created_at_ms', 0)
+                tweet_info['views'] = tweet_data.get('views', {}).get('count', 0)
+                tweet_info['likes'] = tweet_data.get('counts', {}).get('favorite_count', 0)
+                tweet_info['retweets'] = tweet_data.get('counts', {}).get('retweet_count', 0)
+                
+                # User info
+                user_core = core.get('core', {})
+                tweet_info['username'] = user_core.get('screen_name', '')
+                tweet_info['followers'] = core.get('relationship_counts', {}).get('followers', 0)
+                tweet_info['verified'] = core.get('verification', {}).get('is_blue_verified', False)
+                
+                if tweet_info['text']:
+                    detailed_data['tweets'].append(tweet_info)
+        
+        # Delay between keywords
+        if i < len(keywords) - 1:
+            delay = random.uniform(3, 5)
+            time.sleep(delay)
+    
+    return detailed_data
+
+def analyze_sentiment(detailed_data):
+    """Analyze sentiment from detailed tweet data"""
+    if not detailed_data.get('tweets'):
+        return None
+    
+    tweets = detailed_data['tweets']
+    
+    # Categorize by keywords
+    keyword_tweets = {}
+    for tweet in tweets:
+        kw = tweet.get('keyword', 'unknown')
+        if kw not in keyword_tweets:
+            keyword_tweets[kw] = []
+        keyword_tweets[kw].append(tweet)
+    
+    # Calculate stats
+    total_tweets = len(tweets)
+    total_views = sum(t.get('views', 0) for t in tweets)
+    total_likes = sum(t.get('likes', 0) for t in tweets)
+    total_retweets = sum(t.get('retweets', 0) for t in tweets)
+    
+    # Top accounts by followers
+    top_accounts = sorted(tweets, key=lambda x: x.get('followers', 0), reverse=True)[:5]
+    
+    analysis = {
+        'timestamp': detailed_data['timestamp'],
+        'total_tweets': total_tweets,
+        'total_views': total_views,
+        'total_likes': total_likes,
+        'total_retweets': total_retweets,
+        'keywords_analyzed': len(keyword_tweets),
+        'keyword_breakdown': {kw: len(v) for kw, v in keyword_tweets.items()},
+        'top_accounts': [
+            {
+                'username': t['username'],
+                'followers': t['followers'],
+                'verified': t['verified'],
+                'keyword': t['keyword']
+            }
+            for t in top_accounts
+        ],
+        'sample_tweets': tweets[:10]
+    }
+    
+    return analysis
+
 def collect_data():
-    """Collect current trend data"""
+    """Collect current trend data with delays to avoid rate limiting"""
     results = {}
-    for keyword in KEYWORDS:
+    for i, keyword in enumerate(KEYWORDS):
         count = search_twitter(keyword, 10)
         results[keyword] = count
+        # Add delay between queries (2-4 seconds)
+        if i < len(KEYWORDS) - 1:
+            delay = random.uniform(2, 4)
+            time.sleep(delay)
     return results
 
 def load_history():
